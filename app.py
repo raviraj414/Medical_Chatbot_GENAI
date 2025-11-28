@@ -1,14 +1,18 @@
 from flask import Flask, render_template, jsonify, request
 from src.helper import download_hugging_face_embeddings
 from langchain_pinecone import PineconeVectorStore
-from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.chains import create_retrieval_chain
 from langchain.chains.combine_documents import create_stuff_documents_chain
 from langchain_core.prompts import ChatPromptTemplate
 from dotenv import load_dotenv
 from src.prompt import *
 import os
+import certifi
 
+# Fix SSL certificate verification issues
+os.environ['SSL_CERT_FILE'] = certifi.where()
+os.environ['REQUESTS_CA_BUNDLE'] = certifi.where()
 
 app = Flask(__name__)
 
@@ -16,27 +20,53 @@ app = Flask(__name__)
 load_dotenv()
 
 PINECONE_API_KEY=os.environ.get('PINECONE_API_KEY')
-OPENAI_API_KEY=os.environ.get('OPENAI_API_KEY')
+GOOGLE_API_KEY=os.environ.get('GOOGLE_API_KEY')
 
 os.environ["PINECONE_API_KEY"] = PINECONE_API_KEY
-os.environ["OPENAI_API_KEY"] = OPENAI_API_KEY
+os.environ["GOOGLE_API_KEY"] = GOOGLE_API_KEY
 
+print("🚀 Initializing Medical Chatbot...")
+print(f"✓ Pinecone API Key configured")
+print(f"✓ Google API Key configured")
 
-embeddings = download_hugging_face_embeddings()
+try:
+    print("🤖 Loading HuggingFace embeddings (sentence-transformers/all-MiniLM-L6-v2)...")
+    embeddings = download_hugging_face_embeddings()  # Now using HuggingFace embeddings (384 dimensions)
+    print("✓ HuggingFace embeddings loaded successfully")
+except Exception as e:
+    print(f"❌ Error loading embeddings: {e}")
+    raise
 
 index_name = "medical-chatbot" 
-# Embed each chunk and upsert the embeddings into your Pinecone index.
-docsearch = PineconeVectorStore.from_existing_index(
-    index_name=index_name,
-    embedding=embeddings
-)
+# Connect to existing Pinecone index with HuggingFace embeddings
+try:
+    print(f"📍 Connecting to Pinecone index: {index_name}...")
+    docsearch = PineconeVectorStore.from_existing_index(
+        index_name=index_name,
+        embedding=embeddings
+    )
+    print("✓ Successfully connected to Pinecone index")
+except Exception as e:
+    print(f"❌ Error connecting to Pinecone: {e}")
+    print("⚠️  Make sure you have run 'python store_index.py' first to create the index!")
+    raise
 
 
 
 
+print("🔍 Setting up retriever...")
 retriever = docsearch.as_retriever(search_type="similarity", search_kwargs={"k":3})
+print("✓ Retriever configured (top 3 results)")
 
-chatModel = ChatOpenAI(model="gpt-4o")
+print("🧠 Initializing Gemini LLM...")
+try:
+    chatModel = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.3)
+    print("✓ Gemini-2.5-flash model loaded")
+except Exception as e:
+    print(f"❌ Error initializing Gemini model: {e}")
+    raise
+
+print("⚙️  Building RAG chain...")
 prompt = ChatPromptTemplate.from_messages(
     [
         ("system", system_prompt),
@@ -46,6 +76,8 @@ prompt = ChatPromptTemplate.from_messages(
 
 question_answer_chain = create_stuff_documents_chain(chatModel, prompt)
 rag_chain = create_retrieval_chain(retriever, question_answer_chain)
+print("✓ RAG chain configured successfully")
+print("✅ Medical Chatbot is ready!\n")
 
 
 
